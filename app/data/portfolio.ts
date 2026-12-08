@@ -23,7 +23,7 @@ export const PROFILE_DATA = {
   bio: "Tập trung vào những khung hình mang nhịp điệu điện ảnh, ánh sáng tự nhiên và cảm xúc chân thực. Từ những thước phim hành trình 24fps đến nhiếp ảnh đường phố và chân dung.",
   gear: ["iPhone 14 Pro Max · Blackmagic Cam", "24fps · 1/48s Shutter", "DaVinci / CapCut Color Grading"],
   /** Sau này thay bằng ảnh chân dung của bạn trên Cloudflare R2 */
-  avatar_r2_url: "https://images.unsplash.com/photo-1534528741775-53994a69daeb?q=80&w=1200&auto=format&fit=crop",
+avatar_r2_url: "https://pub-7692d02f16434de3969ffd7989c8375f.r2.dev/IMG_7316.JPG",
   socials: {
     instagram: "https://instagram.com",
     youtube: "https://youtube.com",

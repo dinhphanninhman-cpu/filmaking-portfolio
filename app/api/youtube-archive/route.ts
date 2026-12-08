@@ -6,9 +6,10 @@ export async function GET(req: NextRequest) {
 
   let query = supabase
     .from("youtube_archive")
-    .select("*")
+    .select(
+      "id, title, youtube_url, youtube_id, folder, category, location, recorded_at, camera_specs, notes, is_featured, created_at"
+    )
     .eq("is_public", true)
-    .order("sort_order", { ascending: true })
     .order("recorded_at", { ascending: false, nullsFirst: false })
     .order("created_at", { ascending: false });
 
