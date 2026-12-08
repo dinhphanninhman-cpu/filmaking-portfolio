@@ -14,38 +14,190 @@ import {
   Aperture,
   Mail,
   ArrowUpRight,
+  FolderOpen,
+  Sparkles,
 } from "lucide-react";
-import {
-  PROFILE_DATA,
-  PORTFOLIO_ITEMS,
-  PortfolioItem,
-  MediaCategory,
-} from "./data/portfolio";
+import { PROFILE_DATA } from "./data/portfolio";
 
 gsap.registerPlugin(ScrollTrigger);
 
+type ArchiveCategory = "all" | "cinematography" | "photography";
+
+interface SourceArchiveItem {
+  id: string;
+  title: string;
+  category: "cinematography" | "photography";
+  year: string;
+  location: string;
+  description: string;
+  camera_specs: string;
+  thumbnail_url: string;
+  youtube_id?: string;
+  start_seconds?: number;
+  aspect_ratio?: "wide" | "landscape";
+}
+
+interface YoutubeArchiveRow {
+  id: string;
+  title: string;
+  youtube_url: string;
+  youtube_id: string;
+  thumbnail_url: string | null;
+  folder: string;
+  category: string;
+  location: string | null;
+  year: string | null;
+  camera_specs: string | null;
+  notes: string | null;
+  is_featured: boolean;
+}
+
+interface R2FolderImage {
+  key: string;
+  name: string;
+  url: string;
+}
+
+const R2_FOLDERS = [
+  { label: "Senery Vibe", value: "seneryvibe" },
+  { label: "Root (Bucket)", value: "root" },
+];
+
 export default function PortfolioPage() {
-  const [activeFilter, setActiveFilter] = useState<MediaCategory>("all");
-  const [selectedItem, setSelectedItem] = useState<PortfolioItem | null>(null);
+  const [activeFilter, setActiveFilter] = useState<ArchiveCategory>("all");
+  const [selectedItem, setSelectedItem] = useState<SourceArchiveItem | null>(
+    null
+  );
+
+  // State cho video từ Supabase (youtube_archive)
+  const [ytItems, setYtItems] = useState<SourceArchiveItem[]>([]);
+  const [ytLoading, setYtLoading] = useState<boolean>(true);
+  const [ytError, setYtError] = useState<string | null>(null);
+
+  // State cho phần chọn folder ảnh trên Cloudflare R2
+  const [selectedFolder, setSelectedFolder] = useState<string>("seneryvibe");
+  const [folderImages, setFolderImages] = useState<R2FolderImage[]>([]);
+  const [folderLoading, setFolderLoading] = useState<boolean>(false);
+  const [folderError, setFolderError] = useState<string | null>(null);
 
   const pageRef = useRef<HTMLDivElement>(null);
   const progressBarRef = useRef<HTMLDivElement>(null);
-  const heroBgRef = useRef<HTMLDivElement>(null);
-  const heroTextRef = useRef<HTMLDivElement>(null);
+  const heroVisualRef = useRef<HTMLDivElement>(null);
+  const heroTitleRef = useRef<HTMLDivElement>(null);
   const aboutSectionRef = useRef<HTMLElement>(null);
-  const aboutPortraitRef = useRef<HTMLDivElement>(null);
-  const aboutTextRef = useRef<HTMLDivElement>(null);
+  const aboutCardRef = useRef<HTMLDivElement>(null);
+  const aboutCopyRef = useRef<HTMLDivElement>(null);
   const worksGridRef = useRef<HTMLDivElement>(null);
 
   const filteredItems =
     activeFilter === "all"
-      ? PORTFOLIO_ITEMS
-      : PORTFOLIO_ITEMS.filter((item) => item.category === activeFilter);
+      ? ytItems
+      : ytItems.filter((item) => item.category === activeFilter);
 
-  // GSAP animations cho Hero, About (scrub theo thanh cuộn) & Progress bar
+  const featuredVisualUrl =
+    folderImages[0]?.url || ytItems[0]?.thumbnail_url || "";
+
+  // 1. Fetch danh sách video từ Supabase
+  useEffect(() => {
+    let active = true;
+
+    async function fetchYoutubeArchive() {
+      setYtLoading(true);
+      setYtError(null);
+
+      try {
+        const res = await fetch("/api/youtube-archive?folder=all", {
+          cache: "no-store",
+        });
+        const data = await res.json();
+
+        if (!res.ok) {
+          throw new Error(data.error || "Không thể tải video từ Supabase");
+        }
+
+        const mapped: SourceArchiveItem[] = (data.items || []).map(
+          (row: YoutubeArchiveRow, idx: number) => ({
+            id: row.id,
+            title: row.title,
+            category:
+              row.category === "photography" ? "photography" : "cinematography",
+            year: row.year || "2026",
+            location: row.location || "Archive",
+            description: row.notes || "",
+            camera_specs: row.camera_specs || "YouTube Archive",
+            thumbnail_url:
+              row.thumbnail_url ||
+              `https://img.youtube.com/vi/${row.youtube_id}/maxresdefault.jpg`,
+            youtube_id: row.youtube_id,
+            aspect_ratio: row.is_featured || idx === 0 ? "wide" : "landscape",
+          })
+        );
+
+        if (active) {
+          setYtItems(mapped);
+        }
+      } catch (err) {
+        if (active) {
+          setYtError(
+            err instanceof Error ? err.message : "Lỗi kết nối Supabase"
+          );
+        }
+      } finally {
+        if (active) {
+          setYtLoading(false);
+        }
+      }
+    }
+
+    fetchYoutubeArchive();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // 2. Fetch danh sách ảnh theo folder R2 mỗi khi đổi folder
+  useEffect(() => {
+    let active = true;
+
+    async function fetchFolderImages() {
+      setFolderLoading(true);
+      setFolderError(null);
+
+      try {
+        const res = await fetch(
+          `/api/r2-album?folder=${encodeURIComponent(selectedFolder)}`,
+          { cache: "no-store" }
+        );
+        const data = await res.json();
+
+        if (!res.ok) {
+          throw new Error(data.error || "Không thể tải ảnh từ R2");
+        }
+
+        if (active) {
+          setFolderImages(data.items || []);
+        }
+      } catch (err) {
+        if (active) {
+          setFolderError(err instanceof Error ? err.message : "Lỗi tải folder");
+          setFolderImages([]);
+        }
+      } finally {
+        if (active) {
+          setFolderLoading(false);
+        }
+      }
+    }
+
+    fetchFolderImages();
+    return () => {
+      active = false;
+    };
+  }, [selectedFolder]);
+
+  // 3. GSAP movement dứt khoát, có nhịp điệu kiểu editorial studio
   useEffect(() => {
     const ctx = gsap.context(() => {
-      // 1. Thanh tiến trình cuộn kiểu timeline phim
       if (progressBarRef.current) {
         gsap.to(progressBarRef.current, {
           scaleX: 1,
@@ -54,70 +206,66 @@ export default function PortfolioPage() {
             trigger: pageRef.current,
             start: "top top",
             end: "bottom bottom",
-            scrub: 0.2,
+            scrub: 0.15,
           },
         });
       }
 
-      // 2. Hero parallax + zoom nhẹ gắn chặt với thanh cuộn
-      if (heroBgRef.current) {
-        gsap.to(heroBgRef.current, {
-          yPercent: 25,
-          scale: 1.1,
+      if (heroVisualRef.current) {
+        gsap.to(heroVisualRef.current, {
+          yPercent: -14,
+          rotate: 1.5,
           ease: "none",
           scrollTrigger: {
-            trigger: heroBgRef.current,
+            trigger: pageRef.current,
             start: "top top",
-            end: "bottom top",
-            scrub: true,
+            end: "65% top",
+            scrub: 0.8,
           },
         });
       }
 
-      if (heroTextRef.current) {
-        gsap.to(heroTextRef.current, {
-          yPercent: -18,
-          opacity: 0,
+      if (heroTitleRef.current) {
+        gsap.to(heroTitleRef.current, {
+          yPercent: -22,
           ease: "none",
           scrollTrigger: {
-            trigger: heroTextRef.current,
-            start: "top 25%",
-            end: "bottom top",
-            scrub: true,
+            trigger: pageRef.current,
+            start: "top top",
+            end: "55% top",
+            scrub: 0.8,
           },
         });
       }
 
-      // 3. About section: chuyển động mượt bám theo nhịp cuộn (scrub: 1)
-      if (aboutSectionRef.current && aboutPortraitRef.current && aboutTextRef.current) {
+      if (aboutSectionRef.current && aboutCardRef.current && aboutCopyRef.current) {
         gsap.fromTo(
-          aboutPortraitRef.current,
-          { y: 50, rotate: -1.5 },
+          aboutCardRef.current,
+          { y: 60, rotate: -2.5 },
           {
-            y: -30,
-            rotate: 0,
+            y: -25,
+            rotate: 0.5,
             ease: "none",
             scrollTrigger: {
               trigger: aboutSectionRef.current,
               start: "top bottom",
               end: "bottom top",
-              scrub: 1,
+              scrub: 0.9,
             },
           }
         );
 
         gsap.fromTo(
-          aboutTextRef.current,
-          { y: 35, opacity: 0.75 },
+          aboutCopyRef.current,
+          { y: 40 },
           {
-            y: -15,
-            opacity: 1,
+            y: -18,
             ease: "none",
             scrollTrigger: {
               trigger: aboutSectionRef.current,
               start: "top 85%",
               end: "center center",
-              scrub: 1,
+              scrub: 0.9,
             },
           }
         );
@@ -127,22 +275,24 @@ export default function PortfolioPage() {
     return () => ctx.revert();
   }, []);
 
-  // GSAP stagger mỗi khi đổi tab filter hoặc render danh sách tác phẩm
+  // 4. GSAP stagger bật nhịp khi đổi bộ lọc hoặc cập nhật clip
   useEffect(() => {
+    if (filteredItems.length === 0) return;
+
     const ctx = gsap.context(() => {
       gsap.fromTo(
         ".gsap-work-card",
-        { y: 45, opacity: 0 },
+        { y: 36, scale: 0.985 },
         {
           y: 0,
-          opacity: 1,
-          duration: 0.8,
-          stagger: 0.12,
-          ease: "power3.out",
+          scale: 1,
+          duration: 0.65,
+          stagger: 0.09,
+          ease: "power4.out",
           clearProps: "transform",
           scrollTrigger: {
             trigger: worksGridRef.current,
-            start: "top 82%",
+            start: "top 85%",
             once: true,
           },
         }
@@ -150,144 +300,244 @@ export default function PortfolioPage() {
     }, pageRef);
 
     return () => ctx.revert();
-  }, [activeFilter]);
+  }, [activeFilter, filteredItems.length]);
+
+  const openFolderImageInLightbox = (img: R2FolderImage) => {
+    setSelectedItem({
+      id: img.key,
+      title: img.name,
+      category: "photography",
+      year: new Date().getFullYear().toString(),
+      location: `R2 / ${selectedFolder}`,
+      description: `Stored in Cloudflare R2 folder "${selectedFolder}" (${img.key}).`,
+      camera_specs: "Cloudflare R2 Archive",
+      thumbnail_url: img.url,
+      aspect_ratio: "landscape",
+    });
+  };
+
+  const getYoutubeEmbedUrl = (item: SourceArchiveItem) => {
+    if (!item.youtube_id) return null;
+    const startParam = item.start_seconds ? `&start=${item.start_seconds}` : "";
+    return `https://www.youtube.com/embed/${item.youtube_id}?autoplay=1${startParam}`;
+  };
 
   return (
     <main
       ref={pageRef}
-      className="min-h-screen bg-[#080808] text-zinc-100 selection:bg-white selection:text-black"
+      className="relative min-h-screen overflow-x-clip bg-[#F6F4EF] text-[#111111] selection:bg-[#111111] selection:text-[#F6F4EF]"
     >
+      {/* Lưới studio mờ sang trọng */}
+      <div
+        className="pointer-events-none fixed inset-0 z-0 opacity-45"
+        style={{
+          backgroundImage:
+            "linear-gradient(to right, rgba(17,17,17,0.045) 1px, transparent 1px), linear-gradient(to bottom, rgba(17,17,17,0.045) 1px, transparent 1px)",
+          backgroundSize: "48px 48px",
+        }}
+      />
+
       {/* Thanh tiến trình cuộn trên cùng */}
       <div
         ref={progressBarRef}
-        className="fixed top-0 left-0 right-0 h-[2px] bg-white z-50 origin-left scale-x-0 pointer-events-none"
+        className="fixed top-0 left-0 right-0 h-[3px] bg-[#111111] z-50 origin-left scale-x-0 pointer-events-none"
       />
 
-      {/* Thanh điều hướng tối giản */}
-      <header className="fixed top-0 left-0 right-0 z-40 flex items-center justify-between px-6 py-5 md:px-12 mix-blend-difference">
+      {/* Header nổi kiểu editorial magazine */}
+      <header className="fixed top-4 left-1/2 -translate-x-1/2 z-40 w-[92%] max-w-6xl rounded-full border border-[#111111]/15 bg-[#F6F4EF]/85 backdrop-blur-xl px-6 py-3 md:px-8 flex items-center justify-between shadow-[0_12px_35px_rgba(17,17,17,0.08)]">
         <a
           href="#"
-          className="text-sm font-medium tracking-[0.25em] uppercase text-white"
+          className="text-xs md:text-sm font-semibold tracking-[0.22em] uppercase text-[#111111]"
         >
           {PROFILE_DATA.name}
         </a>
-        <nav className="flex items-center gap-6 text-xs tracking-[0.2em] uppercase text-zinc-300">
-          <a href="#about" className="hover:text-white transition-colors">
+        <nav className="flex items-center gap-5 md:gap-7 text-[11px] font-medium tracking-[0.2em] uppercase text-[#111111]/70">
+          <a href="#about" className="hover:text-[#111111] transition-colors">
             About
           </a>
-          <a href="#works" className="hover:text-white transition-colors">
+          <a href="#works" className="hover:text-[#111111] transition-colors">
             Works
           </a>
-          <a href="#contact" className="hover:text-white transition-colors">
+          <a href="#archive" className="hover:text-[#111111] transition-colors">
+            Archive
+          </a>
+          <a href="#contact" className="hover:text-[#111111] transition-colors">
             Contact
           </a>
         </nav>
       </header>
 
-      {/* 1. HERO SECTION */}
-      <section className="relative h-screen w-full overflow-hidden flex items-center justify-center">
-        <div ref={heroBgRef} className="absolute inset-0 z-0 will-change-transform">
-          <div className="absolute inset-0 bg-gradient-to-b from-black/60 via-black/40 to-[#080808] z-10" />
-          <img
-            src={PORTFOLIO_ITEMS[0].r2_thumbnail_url}
-            alt="Hero Visual"
-            className="h-full w-full object-cover opacity-70"
-          />
+      {/* 1. HERO SECTION — Sáng rõ, chữ lớn có cá tính + khung ảnh nổi có chiều sâu */}
+      <section className="relative z-10 min-h-screen w-full max-w-6xl mx-auto px-6 md:px-12 pt-28 pb-16 flex flex-col justify-between">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-8 items-center my-auto">
+          <div ref={heroTitleRef} className="lg:col-span-7 space-y-6">
+            <motion.div
+              initial={{ opacity: 0, y: 14 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.55, ease: [0.22, 1, 0.36, 1] }}
+              className="inline-flex items-center gap-2 rounded-full border border-[#111111]/15 bg-white px-4 py-1.5 text-[11px] font-medium tracking-[0.24em] uppercase text-[#111111]/80 shadow-xs"
+            >
+              <Sparkles className="w-3.5 h-3.5 text-[#111111]" />
+              <span>{PROFILE_DATA.role}</span>
+            </motion.div>
+
+            <motion.h1
+              initial={{ opacity: 0, y: 26 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{
+                duration: 0.7,
+                delay: 0.08,
+                ease: [0.22, 1, 0.36, 1],
+              }}
+              className="text-5xl sm:text-7xl md:text-[5.5rem] font-semibold tracking-[-0.04em] leading-[0.96] text-[#111111]"
+            >
+              {PROFILE_DATA.name}
+            </motion.h1>
+
+            <motion.p
+              initial={{ opacity: 0, y: 18 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{
+                duration: 0.65,
+                delay: 0.16,
+                ease: [0.22, 1, 0.36, 1],
+              }}
+              className="max-w-lg text-base md:text-lg text-[#111111]/75 leading-relaxed"
+            >
+              {PROFILE_DATA.tagline}
+            </motion.p>
+
+            <motion.div
+              initial={{ opacity: 0, y: 14 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{
+                duration: 0.6,
+                delay: 0.24,
+                ease: [0.22, 1, 0.36, 1],
+              }}
+              className="flex flex-wrap items-center gap-3 pt-1"
+            >
+              <a
+                href="#works"
+                className="inline-flex items-center gap-2 rounded-full bg-[#111111] px-6 py-3 text-xs font-medium tracking-[0.18em] uppercase text-[#F6F4EF] hover:bg-[#27272a] transition-colors shadow-[0_12px_28px_rgba(17,17,17,0.18)]"
+              >
+                <span>Explore Clips</span>
+                <ArrowUpRight className="w-4 h-4" />
+              </a>
+              <a
+                href="#archive"
+                className="inline-flex items-center gap-2 rounded-full border border-[#111111]/20 bg-white/80 px-6 py-3 text-xs font-medium tracking-[0.18em] uppercase text-[#111111] hover:bg-white transition-colors"
+              >
+                <FolderOpen className="w-4 h-4" />
+                <span>R2 Folders</span>
+              </a>
+            </motion.div>
+          </div>
+
+          {/* Khung visual nổi bật kiểu layered editorial card */}
+          <div ref={heroVisualRef} className="lg:col-span-5 relative">
+            <div className="relative mx-auto max-w-md">
+              {/* Lớp giấy nền lệch góc tạo cảm giác xếp lớp */}
+              <div className="absolute inset-0 translate-x-3 translate-y-3 rounded-3xl border border-[#111111]/15 bg-[#EAE5DC]" />
+
+              <motion.div
+                initial={{ opacity: 0, y: 24, rotate: -1.5 }}
+                animate={{ opacity: 1, y: 0, rotate: 0 }}
+                transition={{
+                  duration: 0.75,
+                  delay: 0.14,
+                  ease: [0.22, 1, 0.36, 1],
+                }}
+                whileHover={{ y: -6, rotate: 0.8 }}
+                className="relative overflow-hidden rounded-3xl border border-[#111111]/15 bg-white p-3 shadow-[0_24px_60px_rgba(17,17,17,0.14)]"
+              >
+                <div className="aspect-[4/5] w-full overflow-hidden rounded-2xl bg-[#E7E2D8]">
+                  {featuredVisualUrl ? (
+                    <img
+                      src={featuredVisualUrl}
+                      alt="Featured Visual"
+                      className="h-full w-full object-cover transition-transform duration-700 ease-out hover:scale-105"
+                    />
+                  ) : (
+                    <div className="h-full w-full flex items-center justify-center text-xs tracking-[0.25em] uppercase text-[#111111]/50">
+                      Archive Ready
+                    </div>
+                  )}
+                </div>
+
+                <div className="mt-3 px-2 py-1 flex items-center justify-between text-[11px] font-medium tracking-[0.18em] uppercase text-[#111111]/70">
+                  <span>{PROFILE_DATA.location}</span>
+                  <span className="font-mono text-[#111111]">01 / ARCHIVE</span>
+                </div>
+              </motion.div>
+            </div>
+          </div>
         </div>
 
-        <div
-          ref={heroTextRef}
-          className="relative z-20 max-w-4xl px-6 text-center will-change-transform"
-        >
-          <motion.p
-            initial={{ opacity: 0, y: 16 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.8, ease: [0.16, 1, 0.3, 1] }}
-            className="mb-4 text-xs md:text-sm tracking-[0.35em] uppercase text-zinc-400"
+        <div className="pt-8 flex items-center justify-between text-[11px] font-medium tracking-[0.24em] uppercase text-[#111111]/55">
+          <span>Supabase + Cloudflare R2</span>
+          <a
+            href="#about"
+            className="inline-flex items-center gap-1.5 hover:text-[#111111] transition-colors"
           >
-            {PROFILE_DATA.role}
-          </motion.p>
-
-          <motion.h1
-            initial={{ opacity: 0, y: 24 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.9, delay: 0.15, ease: [0.16, 1, 0.3, 1] }}
-            className="text-5xl sm:text-7xl md:text-8xl font-light tracking-tight text-white"
-          >
-            {PROFILE_DATA.name}
-          </motion.h1>
-
-          <motion.p
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.9, delay: 0.3, ease: [0.16, 1, 0.3, 1] }}
-            className="mt-6 max-w-xl mx-auto text-sm md:text-base text-zinc-300 font-light leading-relaxed"
-          >
-            {PROFILE_DATA.tagline}
-          </motion.p>
+            <span>Scroll</span>
+            <ArrowDown className="w-3.5 h-3.5" />
+          </a>
         </div>
-
-        <motion.a
-          href="#about"
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          transition={{ delay: 0.8, duration: 1 }}
-          className="absolute bottom-10 z-20 flex flex-col items-center gap-2 text-[11px] tracking-[0.3em] uppercase text-zinc-400 hover:text-white transition-colors"
-        >
-          <span>Scroll</span>
-          <motion.div
-            animate={{ y: [0, 6, 0] }}
-            transition={{ repeat: Infinity, duration: 1.8, ease: "easeInOut" }}
-          >
-            <ArrowDown className="w-4 h-4" />
-          </motion.div>
-        </motion.a>
       </section>
 
-      {/* 2. ABOUT SECTION (GSAP SCRUB) */}
+      {/* 2. ABOUT SECTION */}
       <section
         ref={aboutSectionRef}
         id="about"
-        className="relative max-w-6xl mx-auto px-6 md:px-12 py-28 md:py-36"
+        className="relative z-10 max-w-6xl mx-auto px-6 md:px-12 py-24 md:py-32 border-t border-[#111111]/10"
       >
         <div className="grid grid-cols-1 md:grid-cols-12 gap-12 md:gap-16 items-center">
-          <div ref={aboutPortraitRef} className="md:col-span-5 will-change-transform">
-            <div className="relative aspect-[3/4] overflow-hidden rounded-sm bg-zinc-900 border border-zinc-800/80">
-              <img
-                src={PROFILE_DATA.avatar_r2_url}
-                alt={PROFILE_DATA.name}
-                className="h-full w-full object-cover grayscale hover:grayscale-0 transition-all duration-700"
-              />
-              <div className="absolute bottom-4 left-4 right-4 flex items-center justify-between text-[11px] tracking-widest uppercase text-zinc-300 bg-black/60 backdrop-blur-md px-3 py-2 rounded-sm">
-                <span className="flex items-center gap-1.5">
-                  <MapPin className="w-3.5 h-3.5 text-zinc-400" />
-                  {PROFILE_DATA.location}
-                </span>
-                <span>24 FPS</span>
+          <div ref={aboutCardRef} className="md:col-span-5">
+            <div className="relative aspect-[3/4] overflow-hidden rounded-3xl bg-white border border-[#111111]/15 p-3 shadow-[0_20px_50px_rgba(17,17,17,0.1)] flex items-center justify-center">
+              <div className="relative h-full w-full overflow-hidden rounded-2xl bg-[#EAE5DC] flex items-center justify-center">
+                {PROFILE_DATA.avatar_r2_url ? (
+                  <img
+                    src={PROFILE_DATA.avatar_r2_url}
+                    alt={PROFILE_DATA.name}
+                    className="h-full w-full object-cover transition-transform duration-700 hover:scale-105"
+                  />
+                ) : (
+                  <span className="text-xs tracking-[0.24em] uppercase text-[#111111]/45">
+                    Portrait Pending
+                  </span>
+                )}
+                <div className="absolute bottom-3 left-3 right-3 flex items-center justify-between text-[11px] font-medium tracking-[0.18em] uppercase text-[#111111] bg-[#F6F4EF]/90 backdrop-blur-md border border-[#111111]/10 px-3.5 py-2 rounded-xl">
+                  <span className="flex items-center gap-1.5">
+                    <MapPin className="w-3.5 h-3.5" />
+                    {PROFILE_DATA.location}
+                  </span>
+                  <span className="font-mono">24 FPS</span>
+                </div>
               </div>
             </div>
           </div>
 
-          <div ref={aboutTextRef} className="md:col-span-7 space-y-6 will-change-transform">
-            <p className="text-xs tracking-[0.3em] uppercase text-zinc-500">
+          <div ref={aboutCopyRef} className="md:col-span-7 space-y-6">
+            <p className="text-xs font-semibold tracking-[0.28em] uppercase text-[#111111]/55">
               01 / The Perspective
             </p>
-            <h2 className="text-3xl md:text-5xl font-light tracking-tight text-white leading-tight">
-              Visuals driven by rhythm, shadow, and stillness.
+            <h2 className="text-3xl md:text-5xl font-semibold tracking-[-0.03em] text-[#111111] leading-[1.08]">
+              Visuals driven by rhythm, color, and stillness.
             </h2>
-            <p className="text-zinc-400 text-base md:text-lg font-light leading-relaxed">
+            <p className="text-[#111111]/75 text-base md:text-lg leading-relaxed">
               {PROFILE_DATA.bio}
             </p>
 
-            <div className="pt-4 border-t border-zinc-800/80">
-              <p className="text-xs tracking-[0.2em] uppercase text-zinc-500 mb-3">
+            <div className="pt-5 border-t border-[#111111]/10">
+              <p className="text-xs font-semibold tracking-[0.22em] uppercase text-[#111111]/55 mb-3.5">
                 Workflow & Setup
               </p>
               <div className="flex flex-wrap gap-2">
                 {PROFILE_DATA.gear.map((item) => (
                   <span
                     key={item}
-                    className="text-xs text-zinc-300 bg-zinc-900/90 border border-zinc-800 px-3 py-1.5 rounded-full"
+                    className="text-xs font-medium text-[#111111] bg-white hover:bg-[#EAE5DC] border border-[#111111]/15 px-3.5 py-1.5 rounded-full transition-colors"
                   >
                     {item}
                   </span>
@@ -298,36 +548,37 @@ export default function PortfolioPage() {
         </div>
       </section>
 
-      {/* 3. SELECTED WORKS */}
+      {/* 3. SOURCE CLIPS / SUPABASE YOUTUBE ARCHIVE */}
       <section
         id="works"
-        className="max-w-6xl mx-auto px-6 md:px-12 py-20 md:py-28 border-t border-zinc-900"
+        className="relative z-10 max-w-6xl mx-auto px-6 md:px-12 py-20 md:py-28 border-t border-[#111111]/10"
       >
-        <div className="flex flex-col md:flex-row md:items-end justify-between gap-6 mb-14">
+        <div className="flex flex-col md:flex-row md:items-end justify-between gap-6 mb-12">
           <div>
-            <p className="text-xs tracking-[0.3em] uppercase text-zinc-500 mb-3">
-              02 / Selected Works
+            <p className="text-xs font-semibold tracking-[0.28em] uppercase text-[#111111]/55 mb-2.5">
+              02 / Source Clips
             </p>
-            <h2 className="text-3xl md:text-5xl font-light tracking-tight text-white">
-              Films & Frames
+            <h2 className="text-3xl md:text-5xl font-semibold tracking-[-0.03em] text-[#111111]">
+              Personal Footage
             </h2>
           </div>
 
-          <div className="flex items-center gap-2 bg-zinc-900/70 p-1 rounded-full border border-zinc-800/80 self-start">
+          <div className="flex items-center gap-1 bg-white p-1.5 rounded-full border border-[#111111]/15 self-start shadow-2xs">
             {(
               [
-                { key: "all", label: "All Works" },
+                { key: "all", label: "All" },
                 { key: "cinematography", label: "Cinematography" },
                 { key: "photography", label: "Photography" },
               ] as const
             ).map((tab) => (
               <button
                 key={tab.key}
+                type="button"
                 onClick={() => setActiveFilter(tab.key)}
-                className={`px-4 py-1.5 rounded-full text-xs tracking-wider uppercase transition-all cursor-pointer ${
+                className={`px-4 py-1.5 rounded-full text-xs font-medium tracking-[0.16em] uppercase transition-all cursor-pointer ${
                   activeFilter === tab.key
-                    ? "bg-white text-black font-medium"
-                    : "text-zinc-400 hover:text-white"
+                    ? "bg-[#111111] text-[#F6F4EF] shadow-xs"
+                    : "text-[#111111]/65 hover:text-[#111111]"
                 }`}
               >
                 {tab.label}
@@ -336,40 +587,140 @@ export default function PortfolioPage() {
           </div>
         </div>
 
-        <div
-          ref={worksGridRef}
-          className="grid grid-cols-1 md:grid-cols-2 gap-8 md:gap-10"
-        >
-          {filteredItems.map((item, index) => (
-            <WorkCard
-              key={item.id}
-              item={item}
-              index={index}
-              onSelect={() => setSelectedItem(item)}
-            />
-          ))}
+        {ytLoading && (
+          <p className="text-xs font-medium tracking-[0.2em] uppercase text-[#111111]/60">
+            Loading clips from Supabase...
+          </p>
+        )}
+
+        {ytError && <p className="text-sm text-red-600">{ytError}</p>}
+
+        {!ytLoading && !ytError && filteredItems.length === 0 && (
+          <p className="text-sm text-[#111111]/65">
+            No clips found in Supabase table yet.
+          </p>
+        )}
+
+        {!ytLoading && !ytError && filteredItems.length > 0 && (
+          <div
+            ref={worksGridRef}
+            className="grid grid-cols-1 md:grid-cols-2 gap-8 md:gap-10"
+          >
+            {filteredItems.map((item, index) => (
+              <SourceClipCard
+                key={item.id}
+                item={item}
+                index={index}
+                onSelect={() => setSelectedItem(item)}
+              />
+            ))}
+          </div>
+        )}
+      </section>
+
+      {/* 3B. R2 FOLDER ARCHIVE */}
+      <section
+        id="archive"
+        className="relative z-10 max-w-6xl mx-auto px-6 md:px-12 py-20 md:py-28 border-t border-[#111111]/10"
+      >
+        <div className="flex flex-col md:flex-row md:items-end justify-between gap-6 mb-10">
+          <div>
+            <p className="text-xs font-semibold tracking-[0.28em] uppercase text-[#111111]/55 mb-2.5 flex items-center gap-2">
+              <FolderOpen className="w-3.5 h-3.5" />
+              <span>R2 Folder Archive</span>
+            </p>
+            <h2 className="text-3xl md:text-5xl font-semibold tracking-[-0.03em] text-[#111111]">
+              Browse by Folder
+            </h2>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1 bg-white p-1.5 rounded-full border border-[#111111]/15 self-start shadow-2xs">
+            {R2_FOLDERS.map((folder) => {
+              const isSelected = selectedFolder === folder.value;
+              return (
+                <button
+                  key={folder.value}
+                  type="button"
+                  onClick={() => setSelectedFolder(folder.value)}
+                  className={`px-4 py-1.5 rounded-full text-xs font-medium tracking-[0.16em] uppercase transition-all cursor-pointer ${
+                    isSelected
+                      ? "bg-[#111111] text-[#F6F4EF] shadow-xs"
+                      : "text-[#111111]/65 hover:text-[#111111]"
+                  }`}
+                >
+                  {folder.label}
+                </button>
+              );
+            })}
+          </div>
         </div>
+
+        {folderLoading && (
+          <p className="text-xs font-medium tracking-[0.2em] uppercase text-[#111111]/60">
+            Loading folder &ldquo;{selectedFolder}&rdquo;...
+          </p>
+        )}
+
+        {folderError && <p className="text-sm text-red-600">{folderError}</p>}
+
+        {!folderLoading && !folderError && folderImages.length === 0 && (
+          <p className="text-sm text-[#111111]/65">
+            No images found in folder &ldquo;{selectedFolder}&rdquo;.
+          </p>
+        )}
+
+        {!folderLoading && !folderError && folderImages.length > 0 && (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
+            {folderImages.map((img, idx) => (
+              <motion.article
+                key={img.key}
+                whileHover={{ y: -6, rotate: idx % 2 === 0 ? 0.6 : -0.6 }}
+                transition={{ duration: 0.25, ease: [0.22, 1, 0.36, 1] }}
+                onClick={() => openFolderImageInLightbox(img)}
+                className="group cursor-pointer overflow-hidden rounded-2xl bg-white border border-[#111111]/15 p-2.5 shadow-[0_12px_32px_rgba(17,17,17,0.08)] hover:shadow-[0_20px_45px_rgba(17,17,17,0.14)] transition-shadow"
+              >
+                <div className="aspect-[16/10] w-full overflow-hidden rounded-xl bg-[#EAE5DC]">
+                  <img
+                    src={img.url}
+                    alt={img.name}
+                    loading={idx < 3 ? "eager" : "lazy"}
+                    decoding="async"
+                    className="h-full w-full object-cover transition-transform duration-500 ease-out group-hover:scale-105"
+                  />
+                </div>
+                <div className="pt-3 pb-1 px-1.5 flex items-center justify-between gap-2">
+                  <span className="truncate text-xs font-medium text-[#111111]">
+                    {img.name}
+                  </span>
+                  <span className="text-[11px] font-mono text-[#111111]/60 shrink-0">
+                    {selectedFolder}
+                  </span>
+                </div>
+              </motion.article>
+            ))}
+          </div>
+        )}
       </section>
 
       {/* 4. FOOTER */}
       <footer
         id="contact"
-        className="max-w-6xl mx-auto px-6 md:px-12 py-24 border-t border-zinc-900"
+        className="relative z-10 max-w-6xl mx-auto px-6 md:px-12 py-20 border-t border-[#111111]/10"
       >
         <div className="flex flex-col md:flex-row items-start md:items-end justify-between gap-8">
           <div>
-            <p className="text-xs tracking-[0.3em] uppercase text-zinc-500 mb-3">
+            <p className="text-xs font-semibold tracking-[0.28em] uppercase text-[#111111]/55 mb-2.5">
               03 / Collaboration
             </p>
-            <h2 className="text-3xl md:text-5xl font-light text-white tracking-tight">
+            <h2 className="text-3xl md:text-5xl font-semibold text-[#111111] tracking-[-0.03em]">
               Let’s create something visual.
             </h2>
           </div>
 
-          <div className="flex flex-wrap items-center gap-4">
+          <div className="flex flex-wrap items-center gap-3">
             <a
               href={`mailto:${PROFILE_DATA.socials.email}`}
-              className="inline-flex items-center gap-2 px-5 py-3 rounded-full bg-white text-black text-xs font-medium tracking-widest uppercase hover:bg-zinc-200 transition-colors"
+              className="inline-flex items-center gap-2 px-5 py-3 rounded-full bg-[#111111] text-[#F6F4EF] text-xs font-medium tracking-[0.18em] uppercase hover:bg-[#27272a] transition-colors"
             >
               <Mail className="w-4 h-4" />
               Get in Touch
@@ -378,7 +729,7 @@ export default function PortfolioPage() {
               href={PROFILE_DATA.socials.instagram}
               target="_blank"
               rel="noreferrer"
-              className="inline-flex items-center gap-1.5 px-5 py-3 rounded-full border border-zinc-800 text-xs tracking-widest uppercase text-zinc-300 hover:border-zinc-600 hover:text-white transition-colors"
+              className="inline-flex items-center gap-1.5 px-5 py-3 rounded-full border border-[#111111]/20 bg-white text-xs font-medium tracking-[0.18em] uppercase text-[#111111] hover:bg-[#EAE5DC] transition-colors"
             >
               Instagram
               <ArrowUpRight className="w-3.5 h-3.5" />
@@ -386,11 +737,11 @@ export default function PortfolioPage() {
           </div>
         </div>
 
-        <div className="mt-16 pt-8 border-t border-zinc-900/80 flex flex-col sm:flex-row justify-between items-center gap-4 text-xs text-zinc-600">
+        <div className="mt-14 pt-8 border-t border-[#111111]/10 flex flex-col sm:flex-row justify-between items-center gap-4 text-xs text-[#111111]/55">
           <span>
             © {new Date().getFullYear()} {PROFILE_DATA.name}. All rights reserved.
           </span>
-          <span>GSAP + Framer Motion · Ready for Supabase & R2</span>
+          <span>GSAP + Framer Motion · Supabase & R2 Archive</span>
         </div>
       </footer>
 
@@ -402,61 +753,61 @@ export default function PortfolioPage() {
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             onClick={() => setSelectedItem(null)}
-            className="fixed inset-0 z-50 bg-black/90 backdrop-blur-lg flex items-center justify-center p-4 md:p-10"
+            className="fixed inset-0 z-50 bg-[#111111]/75 backdrop-blur-md flex items-center justify-center p-4 md:p-10"
           >
             <motion.div
-              initial={{ scale: 0.95, opacity: 0 }}
-              animate={{ scale: 1, opacity: 1 }}
-              exit={{ scale: 0.95, opacity: 0 }}
-              transition={{ duration: 0.3 }}
+              initial={{ scale: 0.95, y: 14, opacity: 0 }}
+              animate={{ scale: 1, y: 0, opacity: 1 }}
+              exit={{ scale: 0.95, y: 14, opacity: 0 }}
+              transition={{ duration: 0.25, ease: [0.22, 1, 0.36, 1] }}
               onClick={(e) => e.stopPropagation()}
-              className="relative w-full max-w-5xl bg-zinc-950 border border-zinc-800 rounded-md overflow-hidden"
+              className="relative w-full max-w-5xl bg-[#F6F4EF] text-[#111111] border border-[#111111]/15 rounded-3xl overflow-hidden shadow-[0_30px_90px_rgba(0,0,0,0.45)]"
             >
               <button
+                type="button"
                 onClick={() => setSelectedItem(null)}
-                className="absolute top-4 right-4 z-20 p-2 rounded-full bg-black/70 text-zinc-300 hover:text-white border border-zinc-800 cursor-pointer"
+                className="absolute top-4 right-4 z-20 p-2.5 rounded-full bg-[#111111] text-[#F6F4EF] hover:bg-[#27272a] cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
 
-              <div className="aspect-video w-full bg-black flex items-center justify-center">
-                {selectedItem.category === "cinematography" &&
-                selectedItem.r2_video_url ? (
-                  <video
-                    src={selectedItem.r2_video_url}
-                    poster={selectedItem.r2_thumbnail_url}
-                    controls
-                    autoPlay
-                    className="h-full w-full object-contain"
+              <div className="aspect-video w-full bg-[#111111] flex items-center justify-center">
+                {selectedItem.youtube_id ? (
+                  <iframe
+                    src={getYoutubeEmbedUrl(selectedItem) || undefined}
+                    title={selectedItem.title}
+                    className="h-full w-full"
+                    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                    allowFullScreen
                   />
                 ) : (
                   <img
-                    src={selectedItem.r2_thumbnail_url}
+                    src={selectedItem.thumbnail_url}
                     alt={selectedItem.title}
                     className="h-full w-full object-contain"
                   />
                 )}
               </div>
 
-              <div className="p-6 md:p-8 flex flex-col md:flex-row md:items-center justify-between gap-4">
+              <div className="p-6 md:p-8 flex flex-col md:flex-row md:items-center justify-between gap-4 bg-[#F6F4EF]">
                 <div>
-                  <div className="flex items-center gap-3 text-xs tracking-widest uppercase text-zinc-500 mb-1">
+                  <div className="flex items-center gap-3 text-xs font-semibold tracking-[0.18em] uppercase text-[#111111]/55 mb-1.5">
                     <span>{selectedItem.category}</span>
                     <span>•</span>
                     <span>{selectedItem.location}</span>
                     <span>•</span>
                     <span>{selectedItem.year}</span>
                   </div>
-                  <h3 className="text-xl md:text-2xl font-normal text-white">
+                  <h3 className="text-xl md:text-2xl font-semibold text-[#111111]">
                     {selectedItem.title}
                   </h3>
-                  <p className="mt-2 text-sm text-zinc-400 max-w-2xl">
+                  <p className="mt-2 text-sm text-[#111111]/75 max-w-2xl">
                     {selectedItem.description}
                   </p>
                 </div>
 
-                <div className="shrink-0 flex items-center gap-2 text-xs text-zinc-300 bg-zinc-900 border border-zinc-800 px-3.5 py-2 rounded-sm">
-                  <Aperture className="w-4 h-4 text-zinc-400" />
+                <div className="shrink-0 flex items-center gap-2 text-xs font-medium text-[#111111] bg-white border border-[#111111]/15 px-4 py-2.5 rounded-full">
+                  <Aperture className="w-4 h-4" />
                   <span>{selectedItem.camera_specs}</span>
                 </div>
               </div>
@@ -468,105 +819,71 @@ export default function PortfolioPage() {
   );
 }
 
-function WorkCard({
+function SourceClipCard({
   item,
   index,
   onSelect,
 }: {
-  item: PortfolioItem;
+  item: SourceArchiveItem;
   index: number;
   onSelect: () => void;
 }) {
-  const videoRef = useRef<HTMLVideoElement>(null);
-  const [isHovered, setIsHovered] = useState(false);
-
-  const handleMouseEnter = () => {
-    setIsHovered(true);
-    if (videoRef.current) {
-      videoRef.current.play().catch(() => {});
-    }
-  };
-
-  const handleMouseLeave = () => {
-    setIsHovered(false);
-    if (videoRef.current) {
-      videoRef.current.pause();
-      videoRef.current.currentTime = 0;
-    }
-  };
-
   const isFeatured = item.aspect_ratio === "wide" && index === 0;
 
   return (
-    <article
-      onMouseEnter={handleMouseEnter}
-      onMouseLeave={handleMouseLeave}
+    <motion.article
+      whileHover={{ y: -6 }}
+      transition={{ duration: 0.25, ease: [0.22, 1, 0.36, 1] }}
       onClick={onSelect}
       className={`gsap-work-card group cursor-pointer ${
         isFeatured ? "md:col-span-2" : ""
       }`}
     >
-      <div
-        className={`relative overflow-hidden rounded-sm bg-zinc-900 border border-zinc-800/70 ${
-          isFeatured ? "aspect-[21/9]" : "aspect-[16/10]"
-        }`}
-      >
-        <img
-          src={item.r2_thumbnail_url}
-          alt={item.title}
-          className={`h-full w-full object-cover transition-transform duration-700 ease-out group-hover:scale-105 ${
-            isHovered && item.r2_video_url ? "opacity-0" : "opacity-100"
+      <div className="relative rounded-3xl border border-[#111111]/15 bg-white p-2.5 shadow-[0_16px_45px_rgba(17,17,17,0.09)] group-hover:shadow-[0_24px_60px_rgba(17,17,17,0.16)] transition-shadow">
+        <div
+          className={`relative overflow-hidden rounded-2xl bg-[#EAE5DC] ${
+            isFeatured ? "aspect-[21/9]" : "aspect-[16/10]"
           }`}
-        />
-
-        {item.r2_video_url && (
-          <video
-            ref={videoRef}
-            src={item.r2_video_url}
-            muted
-            loop
-            playsInline
-            preload="none"
-            className={`absolute inset-0 h-full w-full object-cover transition-opacity duration-500 ${
-              isHovered ? "opacity-100" : "opacity-0"
-            }`}
+        >
+          <img
+            src={item.thumbnail_url}
+            alt={item.title}
+            className="h-full w-full object-cover transition-transform duration-600 ease-out group-hover:scale-105"
           />
-        )}
 
-        <div className="absolute top-4 left-4 z-10 flex items-center gap-1.5 px-3 py-1 rounded-full bg-black/65 backdrop-blur-md border border-white/10 text-[11px] tracking-widest uppercase text-zinc-200">
-          {item.category === "cinematography" ? (
-            <>
-              <Film className="w-3 h-3" />
-              <span>Film</span>
-            </>
-          ) : (
-            <>
-              <Camera className="w-3 h-3" />
-              <span>Photo</span>
-            </>
-          )}
-        </div>
+          <div className="absolute top-4 left-4 z-10 flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#F6F4EF]/90 backdrop-blur-md border border-[#111111]/15 text-[11px] font-semibold tracking-[0.18em] uppercase text-[#111111]">
+            {item.category === "cinematography" ? (
+              <>
+                <Film className="w-3 h-3" />
+                <span>Film</span>
+              </>
+            ) : (
+              <>
+                <Camera className="w-3 h-3" />
+                <span>Photo</span>
+              </>
+            )}
+          </div>
 
-        {item.category === "cinematography" && (
-          <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-            <div className="w-12 h-12 rounded-full bg-white/15 backdrop-blur-md border border-white/30 flex items-center justify-center text-white transition-transform duration-300 group-hover:scale-110">
-              <Play className="w-5 h-5 fill-white ml-0.5" />
+          <div className="absolute inset-0 z-10 flex items-center justify-center pointer-events-none">
+            <div className="w-14 h-14 rounded-full bg-[#F6F4EF]/95 group-hover:bg-[#111111] border border-[#111111]/20 flex items-center justify-center text-[#111111] group-hover:text-[#F6F4EF] transition-all duration-300 group-hover:scale-110 shadow-lg">
+              <Play className="w-5 h-5 fill-current ml-0.5" />
             </div>
           </div>
-        )}
+        </div>
       </div>
 
-      <div className="mt-4 flex items-start justify-between gap-4">
+      <div className="mt-3.5 px-1 flex items-start justify-between gap-4">
         <div>
-          <h3 className="text-lg font-normal tracking-wide text-zinc-100 group-hover:text-white transition-colors">
+          <h3 className="text-lg font-semibold tracking-tight text-[#111111] group-hover:underline">
             {item.title}
           </h3>
-          <p className="text-xs text-zinc-500 mt-1">
+          <p className="text-xs text-[#111111]/65 mt-1">
             {item.location} — {item.camera_specs}
           </p>
         </div>
-        <span className="text-xs text-zinc-600 font-mono">{item.year}</span>
+        <span className="text-xs text-[#111111]/60 font-mono">{item.year}</span>
       </div>
-    </article>
+    </motion.article>
   );
 }
