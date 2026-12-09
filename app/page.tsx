@@ -75,6 +75,20 @@ interface FolderBurstSession {
   phase: "burst" | "falling" | "viewer";
 }
 
+interface PolaroidScatterItem {
+  id: string;
+  url: string;
+  caption: string;
+  leftPct: number;
+  topPct: number;
+  widthPx: number;
+  baseRot: number;
+  swayRot: number;
+  swayX: number;
+  duration: number;
+  delay: number;
+}
+
 const UI_COPY = {
   vi: {
     nav: {
@@ -249,6 +263,7 @@ export default function PortfolioPage() {
   const [activeClipIndex, setActiveClipIndex] = useState<number>(0);
   const [instantReset, setInstantReset] = useState<boolean>(false);
   const [isCarouselPaused, setIsCarouselPaused] = useState<boolean>(false);
+  const [slideStepVw, setSlideStepVw] = useState<number>(58);
 
   // State cho Picture Frame / Still Shots (lọc bỏ root)
   const [r2Folders, setR2Folders] = useState<R2FolderGroup[]>([]);
@@ -273,7 +288,16 @@ export default function PortfolioPage() {
     setCurrentYear(String(new Date().getFullYear()));
   }, []);
 
-  // Lọc bỏ mọi ảnh thuộc thư mục root khỏi các bộ ảnh; riêng ảnh 3939 luôn giữ làm đầu rắn
+  useEffect(() => {
+    const updateStepWidth = () => {
+      setSlideStepVw(window.innerWidth < 768 ? 74 : 58);
+    };
+    updateStepWidth();
+    window.addEventListener("resize", updateStepWidth);
+    return () => window.removeEventListener("resize", updateStepWidth);
+  }, []);
+
+  // Lọc bỏ mọi ảnh thuộc thư mục root khỏi các bộ ảnh / course ảnh
   const nonRootImages = useMemo(
     () =>
       allAvailableImages.filter(
@@ -281,6 +305,47 @@ export default function PortfolioPage() {
       ),
     [allAvailableImages]
   );
+
+  // Các ảnh Polaroid ngẫu nhiên từ các course / folder nằm lại tại vùng đầu & lắc lư qua lại
+  const polaroidBackdropItems = useMemo<PolaroidScatterItem[]>(() => {
+    const sourcePool =
+      nonRootImages.length > 0 ? nonRootImages : allAvailableImages;
+    if (sourcePool.length === 0) return [];
+
+    const shuffled = [...sourcePool].sort(() => Math.random() - 0.5);
+    const count = Math.min(8, Math.max(5, shuffled.length));
+
+    const slots = [
+      { leftPct: 6, topPct: 16, widthPx: 142, baseRot: -9 },
+      { leftPct: 78, topPct: 18, widthPx: 148, baseRot: 8 },
+      { leftPct: 9, topPct: 64, widthPx: 136, baseRot: 7 },
+      { leftPct: 80, topPct: 66, widthPx: 140, baseRot: -10 },
+      { leftPct: 22, topPct: 24, widthPx: 126, baseRot: 6 },
+      { leftPct: 65, topPct: 26, widthPx: 128, baseRot: -7 },
+      { leftPct: 24, topPct: 72, widthPx: 130, baseRot: -6 },
+      { leftPct: 64, topPct: 74, widthPx: 132, baseRot: 9 },
+    ];
+
+    return Array.from({ length: count }, (_, idx) => {
+      const img = shuffled[idx % shuffled.length];
+      const slot = slots[idx % slots.length];
+      const dir = idx % 2 === 0 ? 1 : -1;
+
+      return {
+        id: `${img.key}-polaroid-${idx}`,
+        url: img.url,
+        caption: formatFolderTitle(img.folder),
+        leftPct: slot.leftPct + (Math.random() * 4 - 2),
+        topPct: slot.topPct + (Math.random() * 4 - 2),
+        widthPx: slot.widthPx,
+        baseRot: slot.baseRot,
+        swayRot: dir * (5.5 + Math.random() * 4.5),
+        swayX: dir * (12 + Math.random() * 12),
+        duration: 3.6 + Math.random() * 2.2,
+        delay: idx * 0.22,
+      };
+    });
+  }, [nonRootImages, allAvailableImages]);
 
   // Luôn nhân bản vòng lặp để lúc nào cũng có ĐỦ ĐÚNG 7 HÌNH cho con rắn
   const snakeChainImages = useMemo(() => {
@@ -324,6 +389,13 @@ export default function PortfolioPage() {
       },
     ];
   }, [ytItems]);
+
+  // Video đang nằm ở tâm để làm phông nền full rõ nét phía sau section #works
+  const activeBackdropClip = useMemo(() => {
+    if (loopedClips.length === 0) return null;
+    const safeIdx = Math.min(activeClipIndex, loopedClips.length - 1);
+    return loopedClips[safeIdx] || loopedClips[0];
+  }, [loopedClips, activeClipIndex]);
 
   // 1. Fetch danh sách video từ Supabase và sắp xếp theo ngày tháng
   useEffect(() => {
@@ -546,7 +618,7 @@ export default function PortfolioPage() {
     });
   };
 
-  // 5. GSAP: Con rắn 7 hình mượt mà với lerp progress (không khựng nhảy ở nhịp đầu)
+  // 5. GSAP: Con rắn 7 hình mượt mà với lerp progress
   useEffect(() => {
     const ctx = gsap.context(() => {
       if (progressBarRef.current) {
@@ -633,7 +705,7 @@ export default function PortfolioPage() {
         },
       });
 
-      const updateSnakeFrame = () => {
+      const updateFrame = () => {
         const vw = window.innerWidth;
         const vh = window.innerHeight;
 
@@ -642,20 +714,17 @@ export default function PortfolioPage() {
           smoothedProgress = targetScrollProgress;
         }
         const p = smoothedProgress;
-        const total = snakeChainImages.length; // luôn đúng 7 hình
+        const total = snakeChainImages.length;
 
-        // Kích thước dọc đường đi (~ 1/3 chiều rộng khung hình)
         const midW = Math.max(170, Math.min(vw / 3, 370));
         const midH = midW * 1.28;
 
-        // Kích thước nhỏ gọn khi xếp hàng ngang ở đáy trang
         const bottomSmallW = vw < 640 ? 74 : 96;
         const bottomSmallH = vw < 640 ? 104 : 132;
         const gap = 14;
         const stepX = bottomSmallW + gap;
         const totalRowWidth = total * bottomSmallW + (total - 1) * gap;
 
-        // Chu kỳ vòng lặp ngang: lớn hơn chiều rộng màn hình + 1 thẻ để thẻ vừa khuất hẳn mép trái mới xuất hiện lại từ mép phải
         const wrapSpan = Math.max(vw + stepX, total * stepX);
         const leftExitBound = -bottomSmallW / 2;
 
@@ -702,8 +771,6 @@ export default function PortfolioPage() {
 
           const pos = sampleSnakePath(nodeU, vw, vh);
 
-          // Vị trí bắt đầu căn giữa 7 hình ở đáy, sau đó trôi liên tục sang trái;
-          // khi vừa ra khỏi mép trái (leftExitBound) sẽ quay vòng sang mép phải đi tiếp
           const lineStartX = (vw - totalRowWidth) / 2 + bottomSmallW / 2;
           const rawX = lineStartX + idx * stepX - driftLeftOffset;
           const wrappedOffset =
@@ -750,10 +817,10 @@ export default function PortfolioPage() {
         });
       };
 
-      gsap.ticker.add(updateSnakeFrame);
+      gsap.ticker.add(updateFrame);
 
       return () => {
-        gsap.ticker.remove(updateSnakeFrame);
+        gsap.ticker.remove(updateFrame);
         st.kill();
       };
     }, pageRef);
@@ -791,7 +858,7 @@ export default function PortfolioPage() {
           : "bg-[#F6F4EF] text-[#111111] selection:bg-[#111111] selection:text-[#F6F4EF]"
       }`}
     >
-      {/* Lưới studio rõ nét trên cả Light lẫn Dark (thick gray #161619) */}
+      {/* Lưới studio rõ nét trên cả Light lẫn Dark */}
       <div
         className="pointer-events-none fixed inset-0 z-0 opacity-65"
         style={{
@@ -803,7 +870,7 @@ export default function PortfolioPage() {
       />
 
       {/* LỚP CON RẮN NỐI ĐUÔI ĐỦ 7 HÌNH XUYÊN SUỐT TOÀN TRANG */}
-      <div className="pointer-events-none fixed inset-0 z-0 overflow-hidden">
+      <div className="pointer-events-none fixed inset-0 z-[5] overflow-hidden">
         {snakeChainImages.map((img, idx) => (
           <div
             key={img.renderKey}
@@ -849,7 +916,7 @@ export default function PortfolioPage() {
         }`}
       />
 
-      {/* Header editorial: góc trái M.M Photography, góc phải text switch tối giản */}
+      {/* Header editorial */}
       <header
         className={`fixed top-4 left-1/2 -translate-x-1/2 z-40 w-[94%] max-w-6xl rounded-full border backdrop-blur-xl px-5 py-3 md:px-8 flex items-center justify-between gap-4 transition-colors duration-500 ${
           isDark
@@ -911,7 +978,6 @@ export default function PortfolioPage() {
           </a>
         </nav>
 
-        {/* Cụm chuyển đổi ngôn ngữ & giao diện kiểu typographic editorial */}
         <div className="flex items-center gap-4 shrink-0 text-[11px] font-semibold tracking-[0.2em] uppercase">
           <div className="flex items-center gap-1.5">
             {(["vi", "en"] as const).map((code, idx) => {
@@ -960,9 +1026,57 @@ export default function PortfolioPage() {
         </div>
       </header>
 
-      {/* 1. HERO SECTION */}
-      <section className="relative z-10 min-h-screen w-full flex flex-col items-center justify-center px-6 text-center">
-        <div className="max-w-4xl flex flex-col items-center justify-center">
+      {/* 1. HERO SECTION — BỎ AVATAR TRÊN CÙNG, POLAROID LẮC LƯ NẰM LẠI TẠI CHỖ */}
+      <section className="relative z-10 min-h-screen w-full flex flex-col items-center justify-center px-6 text-center overflow-hidden">
+        <div className="pointer-events-none absolute inset-0 z-0 overflow-hidden">
+          {polaroidBackdropItems.map((pol) => (
+            <motion.div
+              key={pol.id}
+              style={{
+                left: `${pol.leftPct}%`,
+                top: `${pol.topPct}%`,
+                width: `${pol.widthPx}px`,
+              }}
+              initial={{ rotate: pol.baseRot, x: 0 }}
+              animate={{
+                rotate: [
+                  pol.baseRot - pol.swayRot,
+                  pol.baseRot + pol.swayRot,
+                  pol.baseRot - pol.swayRot,
+                ],
+                x: [-pol.swayX, pol.swayX, -pol.swayX],
+              }}
+              transition={{
+                repeat: Infinity,
+                duration: pol.duration,
+                delay: pol.delay,
+                ease: "easeInOut",
+              }}
+              className={`absolute p-2 pb-5 rounded-sm border shadow-[0_14px_34px_rgba(0,0,0,0.16)] opacity-60 ${
+                isDark
+                  ? "bg-[#222228]/95 border-white/15 text-[#F2F1ED]/80"
+                  : "bg-white/95 border-[#111111]/12 text-[#111111]/80"
+              }`}
+            >
+              <div
+                className={`aspect-square w-full overflow-hidden ${
+                  isDark ? "bg-[#2B2B33]" : "bg-[#EAE5DC]"
+                }`}
+              >
+                <img
+                  src={pol.url}
+                  alt={pol.caption}
+                  className="h-full w-full object-cover"
+                />
+              </div>
+              <p className="mt-1.5 text-[9px] font-mono tracking-[0.14em] uppercase truncate text-center opacity-75">
+                {pol.caption}
+              </p>
+            </motion.div>
+          ))}
+        </div>
+
+        <div className="relative z-10 max-w-4xl flex flex-col items-center justify-center">
           <div
             className={`gsap-pop-out inline-flex items-center gap-2 rounded-full border backdrop-blur-md px-4 py-1.5 mb-5 text-[11px] font-semibold tracking-[0.26em] uppercase shadow-xs ${
               isDark
@@ -995,7 +1109,7 @@ export default function PortfolioPage() {
 
         <a
           href="#works"
-          className={`gsap-pop-out absolute bottom-10 inline-flex flex-col items-center gap-1.5 text-[11px] font-semibold tracking-[0.28em] uppercase transition-colors ${
+          className={`gsap-pop-out relative z-10 absolute bottom-10 inline-flex flex-col items-center gap-1.5 text-[11px] font-semibold tracking-[0.28em] uppercase transition-colors ${
             isDark
               ? "text-[#F2F1ED]/70 hover:text-white"
               : "text-[#111111]/70 hover:text-[#111111]"
@@ -1011,7 +1125,7 @@ export default function PortfolioPage() {
         </a>
       </section>
 
-      {/* 2. 01 / THE PERSPECTIVE */}
+      {/* 2. 01 / THE PERSPECTIVE — TRẢ LẠI HÌNH CỦA BẠN Ở CHỖ SỐ 1 */}
       <section
         ref={aboutSectionRef}
         id="about"
@@ -1019,7 +1133,7 @@ export default function PortfolioPage() {
           isDark ? "border-white/12" : "border-[#111111]/10"
         }`}
       >
-        <div className="grid grid-cols-1 md:grid-cols-12 gap-10 md:gap-12 items-center">
+        <div className="relative z-10 grid grid-cols-1 md:grid-cols-12 gap-10 md:gap-12 items-center">
           <div ref={aboutCardRef} className="md:col-span-6">
             <div
               className={`relative aspect-[4/3] overflow-hidden rounded-3xl backdrop-blur-xs border p-3 shadow-[0_20px_50px_rgba(0,0,0,0.14)] flex items-center justify-center ${
@@ -1111,7 +1225,7 @@ export default function PortfolioPage() {
         </div>
       </section>
 
-      {/* 3. 02 / SOURCE CLIPS — CINEMATIC SHOTS */}
+      {/* 3. 02 / SOURCE CLIPS — THUMBNAIL NỀN FULL RÕ NÉT, KHÔNG BLUR, PHỦ KÍN CẢ KHUNG VIDEO */}
       <section
         id="works"
         onMouseEnter={() => setIsCarouselPaused(true)}
@@ -1120,21 +1234,61 @@ export default function PortfolioPage() {
           isDark ? "border-white/12" : "border-[#111111]/10"
         }`}
       >
-        <div className="max-w-6xl mx-auto px-6 md:px-12 mb-12 flex flex-col sm:flex-row sm:items-end justify-between gap-6">
+        <AnimatePresence mode="wait">
+          {activeBackdropClip && (
+            <motion.div
+              key={activeBackdropClip.id}
+              initial={{ opacity: 0, scale: 1.03 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.65, ease: [0.22, 1, 0.36, 1] }}
+              className="pointer-events-none absolute inset-0 -z-10 overflow-hidden"
+            >
+              <img
+                src={activeBackdropClip.thumbnail_url}
+                alt={activeBackdropClip.title}
+                onError={(e) => {
+                  if (activeBackdropClip.youtube_id) {
+                    const fallback = `https://img.youtube.com/vi/${activeBackdropClip.youtube_id}/hqdefault.jpg`;
+                    if (e.currentTarget.src !== fallback) {
+                      e.currentTarget.src = fallback;
+                    }
+                  }
+                }}
+                className="h-full w-full object-cover"
+              />
+              <div className="absolute inset-0 bg-black/40" />
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        <div
+          className={`max-w-6xl mx-auto px-6 md:px-12 mb-12 flex flex-col sm:flex-row sm:items-end justify-between gap-6 ${
+            activeBackdropClip ? "text-[#F6F4EF]" : ""
+          }`}
+        >
           <div className="max-w-2xl">
             <p
               className={`text-xs font-semibold tracking-[0.28em] uppercase mb-2.5 ${
-                isDark ? "text-[#F2F1ED]/55" : "text-[#111111]/55"
+                activeBackdropClip
+                  ? "text-white/75"
+                  : isDark
+                  ? "text-[#F2F1ED]/65"
+                  : "text-[#111111]/65"
               }`}
             >
               {t.clipsLabel}
             </p>
-            <h2 className="text-3xl md:text-5xl font-semibold tracking-[-0.03em]">
+            <h2 className="text-3xl md:text-5xl font-semibold tracking-[-0.03em] drop-shadow-xs">
               {t.clipsHeading}
             </h2>
             <p
               className={`mt-3 text-sm md:text-base leading-relaxed ${
-                isDark ? "text-[#F2F1ED]/70" : "text-[#111111]/70"
+                activeBackdropClip
+                  ? "text-white/85"
+                  : isDark
+                  ? "text-[#F2F1ED]/80"
+                  : "text-[#111111]/80"
               }`}
             >
               {t.clipsNote}
@@ -1153,12 +1307,12 @@ export default function PortfolioPage() {
                     onClick={() => handleStepClip(idx)}
                     className={`h-2 rounded-full transition-all cursor-pointer ${
                       isActive
-                        ? isDark
-                          ? "w-8 bg-[#F2F1ED]"
+                        ? activeBackdropClip || isDark
+                          ? "w-8 bg-white"
                           : "w-8 bg-[#111111]"
-                        : isDark
-                        ? "w-2 bg-white/25 hover:bg-white/50"
-                        : "w-2 bg-[#111111]/25 hover:bg-[#111111]/50"
+                        : activeBackdropClip || isDark
+                        ? "w-2 bg-white/40 hover:bg-white/75"
+                        : "w-2 bg-[#111111]/30 hover:bg-[#111111]/60"
                     }`}
                   />
                 );
@@ -1186,13 +1340,13 @@ export default function PortfolioPage() {
         )}
 
         {!ytLoading && !ytError && loopedClips.length > 0 && (
-          <div className="relative w-full py-6">
+          <div className="relative w-full py-10 md:py-14">
             <div
               className="flex items-center"
               style={{
                 transform: `translateX(calc(50vw - ${
-                  activeClipIndex * 46
-                }vw - 23vw))`,
+                  activeClipIndex * slideStepVw
+                }vw - ${slideStepVw / 2}vw))`,
                 transition: instantReset
                   ? "none"
                   : "transform 650ms cubic-bezier(0.22, 1, 0.36, 1)",
@@ -1203,13 +1357,14 @@ export default function PortfolioPage() {
                 return (
                   <div
                     key={item.id}
-                    style={{ width: "46vw" }}
-                    className="shrink-0 px-2 sm:px-4"
+                    style={{ width: `${slideStepVw}vw` }}
+                    className="shrink-0 px-3 sm:px-6"
                   >
                     <CinematicShotCard
                       item={item}
                       isCenter={isCenter}
                       isDark={isDark}
+                      hasPhotoBackdrop={Boolean(activeBackdropClip)}
                       onClick={() => {
                         if (isCenter) {
                           setSelectedItem(item);
@@ -1328,7 +1483,7 @@ export default function PortfolioPage() {
         )}
       </section>
 
-      {/* 4. FOOTER — ĐIỂM ĐẾN CUỐI CỦA RẮN NỐI ĐUÔI 7 HÌNH TRÔI NGANG */}
+      {/* 4. FOOTER */}
       <footer
         id="contact"
         className={`relative z-10 max-w-6xl mx-auto px-6 md:px-12 pt-20 pb-48 border-t ${
@@ -1390,7 +1545,7 @@ export default function PortfolioPage() {
         </div>
       </footer>
 
-      {/* FULL-SCREEN STILL SHOT VIEWER + HIỆU ỨNG PHÓNG RA TỪ FOLDER CHE MÀN HÌNH RỒI RƠI RỤNG */}
+      {/* FULL-SCREEN STILL SHOT VIEWER + HIỆU ỨNG PHÓNG RA TỪ FOLDER */}
       <AnimatePresence>
         {folderBurst && activeViewerImage && (
           <motion.div
@@ -1679,11 +1834,13 @@ function CinematicShotCard({
   item,
   isCenter,
   isDark,
+  hasPhotoBackdrop,
   onClick,
 }: {
   item: SourceArchiveItem;
   isCenter: boolean;
   isDark: boolean;
+  hasPhotoBackdrop: boolean;
   onClick: () => void;
 }) {
   return (
@@ -1691,15 +1848,19 @@ function CinematicShotCard({
       onClick={onClick}
       className={`group cursor-pointer transition-all duration-500 ease-out will-change-transform ${
         isCenter
-          ? "scale-105 opacity-100 z-20"
-          : "scale-85 opacity-55 hover:opacity-80 z-10"
+          ? "scale-[1.14] md:scale-[1.2] opacity-100 z-20"
+          : "scale-[0.74] md:scale-[0.78] opacity-55 hover:opacity-85 z-10"
       }`}
     >
       <div
-        className={`relative rounded-3xl border p-2.5 shadow-[0_18px_50px_rgba(0,0,0,0.16)] ${
-          isDark
-            ? "border-white/14 bg-[#1D1D22]"
-            : "border-[#111111]/15 bg-white"
+        className={`relative rounded-3xl border p-3 md:p-3.5 transition-shadow duration-500 ${
+          isCenter
+            ? isDark
+              ? "border-white/30 bg-[#1D1D22] shadow-[0_28px_80px_rgba(0,0,0,0.65)]"
+              : "border-white/60 bg-white shadow-[0_28px_80px_rgba(0,0,0,0.45)]"
+            : isDark
+            ? "border-white/15 bg-[#1D1D22] shadow-[0_14px_34px_rgba(0,0,0,0.28)]"
+            : "border-white/40 bg-white shadow-[0_14px_34px_rgba(0,0,0,0.22)]"
         }`}
       >
         <div
@@ -1718,37 +1879,41 @@ function CinematicShotCard({
                 }
               }
             }}
-            className="h-full w-full object-cover transition-transform duration-600 ease-out group-hover:scale-105"
+            className="h-full w-full object-cover transition-transform duration-700 ease-out group-hover:scale-105"
           />
 
           <div className="absolute inset-0 z-10 flex items-center justify-center pointer-events-none">
             <div
-              className={`rounded-full border flex items-center justify-center transition-all duration-300 shadow-lg ${
+              className={`rounded-full border flex items-center justify-center transition-all duration-300 shadow-xl ${
                 isCenter
                   ? isDark
-                    ? "w-14 h-14 border-white/25 bg-[#161619]/85 text-[#F2F1ED] group-hover:bg-[#F2F1ED] group-hover:text-[#161619] group-hover:scale-110"
-                    : "w-14 h-14 border-[#111111]/20 bg-[#F6F4EF]/95 text-[#111111] group-hover:bg-[#111111] group-hover:text-[#F6F4EF] group-hover:scale-110"
+                    ? "w-16 h-16 border-white/30 bg-[#161619]/90 text-[#F2F1ED] group-hover:bg-[#F2F1ED] group-hover:text-[#161619] group-hover:scale-110"
+                    : "w-16 h-16 border-[#111111]/25 bg-[#F6F4EF]/95 text-[#111111] group-hover:bg-[#111111] group-hover:text-[#F6F4EF] group-hover:scale-110"
                   : isDark
                   ? "w-11 h-11 border-white/20 bg-[#161619]/75 text-[#F2F1ED]/80"
                   : "w-11 h-11 border-[#111111]/20 bg-[#F6F4EF]/80 text-[#111111]/80"
               }`}
             >
-              <Play className="w-5 h-5 fill-current ml-0.5" />
+              <Play className="w-6 h-6 fill-current ml-0.5" />
             </div>
           </div>
         </div>
       </div>
 
-      <div className="mt-3.5 px-1 flex items-start justify-between gap-4">
+      <div
+        className={`mt-4 px-1 flex items-start justify-between gap-4 transition-opacity duration-300 ${
+          hasPhotoBackdrop ? "text-[#F6F4EF] drop-shadow-xs" : ""
+        } ${isCenter ? "opacity-100" : "opacity-75"}`}
+      >
         <div>
-          <h3 className="text-base md:text-lg font-semibold tracking-tight group-hover:underline">
+          <h3 className="text-base md:text-xl font-semibold tracking-tight group-hover:underline">
             {item.title}
           </h3>
-          <p className="text-xs opacity-65 mt-1">
+          <p className="text-xs md:text-sm opacity-80 mt-1">
             {item.location} — {item.camera_specs}
           </p>
         </div>
-        <span className="text-xs opacity-65 font-mono shrink-0">
+        <span className="text-xs opacity-80 font-mono shrink-0">
           {item.dateLabel}
         </span>
       </div>
