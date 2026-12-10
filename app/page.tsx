@@ -18,11 +18,10 @@ import {
   ChevronLeft,
   ChevronRight,
 } from "lucide-react";
-import { PROFILE_DATA } from "./data/portfolio";
+import { PROFILE_DATA, type LangMode } from "./data/portfolio";
 
 gsap.registerPlugin(ScrollTrigger);
 
-type LangMode = "vi" | "en";
 type ThemeMode = "light" | "dark";
 
 interface SourceArchiveItem {
@@ -98,30 +97,32 @@ const UI_COPY = {
       contact: "Liên hệ",
     },
     scroll: "Cuộn xuống",
-    perspectiveLabel: "01 / The Perspective",
-    perspectiveHeading: "Visuals driven by rhythm, color, and stillness.",
-    perspectiveFallbackBio:
-      "Tập trung vào những khung hình mang nhịp điệu điện ảnh, ánh sáng tự nhiên và cảm xúc chân thực. Từ những thước phim hành trình 24fps đến nhiếp ảnh đường phố và chân dung.",
-    workflowLabel: "Workflow & Setup",
-    clipsLabel: "02 / Source Clips",
-    clipsHeading: "Cinematic Shots",
+    perspectiveLabel: "01 / Góc nhìn",
+    perspectiveHeading: "Hình ảnh dẫn dắt bởi nhịp điệu, màu sắc và sự tĩnh lặng.",
+    workflowLabel: "Thiết bị & Quy trình",
+    clipsLabel: "02 / Thước phim chọn lọc",
+    clipsHeading: "Khung hình điện ảnh",
     clipsNote:
       "Tuyển tập những thước phim hành trình, chuyển động ánh sáng và lát cắt đời thường được ghi lại theo dòng thời gian.",
     clipsLoading: "Đang tải thước phim...",
     clipsEmpty: "Chưa có clip nào trong kho lưu trữ.",
-    framesLabel: "03 / Picture Frame",
-    framesHeading: "Still Shots",
+    framesLabel: "03 / Khung ảnh",
+    framesHeading: "Khoảnh khắc tĩnh",
     framesNote:
       "Những bộ ảnh tĩnh lưu giữ khoảnh khắc, bố cục và sắc độ tại từng điểm dừng chân — chọn một bộ ảnh để mở trọn không gian xem.",
     framesLoading: "Đang tải trước các bộ ảnh...",
     framesEmpty: "Chưa có bộ ảnh nào.",
     openFolder: "Mở bộ ảnh",
-    collabLabel: "04 / Collaboration",
-    collabHeading: "Let’s create something visual.",
+    collabLabel: "04 / Hợp tác",
+    collabHeading: "Cùng tạo nên những khung hình ấn tượng.",
     getInTouch: "Liên hệ ngay",
-    rights: "All rights reserved.",
+    rights: "Bảo lưu mọi quyền.",
     close: "Đóng",
     portraitPending: "Đang cập nhật chân dung",
+    categoryMap: {
+      cinematography: "Quay phim",
+      photography: "Nhiếp ảnh",
+    },
   },
   en: {
     nav: {
@@ -133,8 +134,6 @@ const UI_COPY = {
     scroll: "Scroll",
     perspectiveLabel: "01 / The Perspective",
     perspectiveHeading: "Visuals driven by rhythm, color, and stillness.",
-    perspectiveFallbackBio:
-      "Focused on frames shaped by cinematic pacing, natural light, and honest emotion — spanning 24fps travel reels, street stories, and portraits.",
     workflowLabel: "Workflow & Setup",
     clipsLabel: "02 / Source Clips",
     clipsHeading: "Cinematic Shots",
@@ -155,6 +154,10 @@ const UI_COPY = {
     rights: "All rights reserved.",
     close: "Close",
     portraitPending: "Portrait Pending",
+    categoryMap: {
+      cinematography: "Cinematography",
+      photography: "Photography",
+    },
   },
 };
 
@@ -253,6 +256,7 @@ export default function PortfolioPage() {
     null
   );
   const [currentYear, setCurrentYear] = useState<string>("2026");
+  const [isMobile, setIsMobile] = useState<boolean>(false);
 
   // State cho Cinematic Shots (YouTube archive từ Supabase)
   const [ytItems, setYtItems] = useState<SourceArchiveItem[]>([]);
@@ -289,12 +293,14 @@ export default function PortfolioPage() {
   }, []);
 
   useEffect(() => {
-    const updateStepWidth = () => {
-      setSlideStepVw(window.innerWidth < 768 ? 74 : 58);
+    const handleResize = () => {
+      const mobile = window.innerWidth < 768;
+      setIsMobile(mobile);
+      setSlideStepVw(mobile ? 74 : 58);
     };
-    updateStepWidth();
-    window.addEventListener("resize", updateStepWidth);
-    return () => window.removeEventListener("resize", updateStepWidth);
+    handleResize();
+    window.addEventListener("resize", handleResize);
+    return () => window.removeEventListener("resize", handleResize);
   }, []);
 
   // Lọc bỏ mọi ảnh thuộc thư mục root khỏi các bộ ảnh / course ảnh
@@ -306,25 +312,36 @@ export default function PortfolioPage() {
     [allAvailableImages]
   );
 
-  // Các ảnh Polaroid ngẫu nhiên từ các course / folder nằm lại tại vùng đầu & lắc lư qua lại
+  // Các ảnh Polaroid ngẫu nhiên nằm ở tầng sau (z-[2]), thu nhỏ & dạt ra biên khi trên điện thoại
   const polaroidBackdropItems = useMemo<PolaroidScatterItem[]>(() => {
     const sourcePool =
       nonRootImages.length > 0 ? nonRootImages : allAvailableImages;
     if (sourcePool.length === 0) return [];
 
     const shuffled = [...sourcePool].sort(() => Math.random() - 0.5);
-    const count = Math.min(8, Math.max(5, shuffled.length));
+    const count = isMobile
+      ? Math.min(6, Math.max(4, shuffled.length))
+      : Math.min(8, Math.max(5, shuffled.length));
 
-    const slots = [
-      { leftPct: 6, topPct: 16, widthPx: 142, baseRot: -9 },
-      { leftPct: 78, topPct: 18, widthPx: 148, baseRot: 8 },
-      { leftPct: 9, topPct: 64, widthPx: 136, baseRot: 7 },
-      { leftPct: 80, topPct: 66, widthPx: 140, baseRot: -10 },
-      { leftPct: 22, topPct: 24, widthPx: 126, baseRot: 6 },
-      { leftPct: 65, topPct: 26, widthPx: 128, baseRot: -7 },
-      { leftPct: 24, topPct: 72, widthPx: 130, baseRot: -6 },
-      { leftPct: 64, topPct: 74, widthPx: 132, baseRot: 9 },
-    ];
+    const slots = isMobile
+      ? [
+          { leftPct: 3, topPct: 13, widthPx: 82, baseRot: -8 },
+          { leftPct: 73, topPct: 14, widthPx: 84, baseRot: 8 },
+          { leftPct: 4, topPct: 72, widthPx: 80, baseRot: 7 },
+          { leftPct: 72, topPct: 73, widthPx: 82, baseRot: -9 },
+          { leftPct: 24, topPct: 16, widthPx: 74, baseRot: 5 },
+          { leftPct: 54, topPct: 76, widthPx: 76, baseRot: -6 },
+        ]
+      : [
+          { leftPct: 6, topPct: 16, widthPx: 142, baseRot: -9 },
+          { leftPct: 78, topPct: 18, widthPx: 148, baseRot: 8 },
+          { leftPct: 9, topPct: 64, widthPx: 136, baseRot: 7 },
+          { leftPct: 80, topPct: 66, widthPx: 140, baseRot: -10 },
+          { leftPct: 22, topPct: 24, widthPx: 126, baseRot: 6 },
+          { leftPct: 65, topPct: 26, widthPx: 128, baseRot: -7 },
+          { leftPct: 24, topPct: 72, widthPx: 130, baseRot: -6 },
+          { leftPct: 64, topPct: 74, widthPx: 132, baseRot: 9 },
+        ];
 
     return Array.from({ length: count }, (_, idx) => {
       const img = shuffled[idx % shuffled.length];
@@ -335,17 +352,17 @@ export default function PortfolioPage() {
         id: `${img.key}-polaroid-${idx}`,
         url: img.url,
         caption: formatFolderTitle(img.folder),
-        leftPct: slot.leftPct + (Math.random() * 4 - 2),
-        topPct: slot.topPct + (Math.random() * 4 - 2),
+        leftPct: slot.leftPct + (isMobile ? 0 : Math.random() * 4 - 2),
+        topPct: slot.topPct + (isMobile ? 0 : Math.random() * 4 - 2),
         widthPx: slot.widthPx,
         baseRot: slot.baseRot,
-        swayRot: dir * (5.5 + Math.random() * 4.5),
-        swayX: dir * (12 + Math.random() * 12),
+        swayRot: dir * (isMobile ? 4 : 5.5 + Math.random() * 4.5),
+        swayX: dir * (isMobile ? 5 : 12 + Math.random() * 12),
         duration: 3.6 + Math.random() * 2.2,
         delay: idx * 0.22,
       };
     });
-  }, [nonRootImages, allAvailableImages]);
+  }, [nonRootImages, allAvailableImages, isMobile]);
 
   // Luôn nhân bản vòng lặp để lúc nào cũng có ĐỦ ĐÚNG 7 HÌNH cho con rắn
   const snakeChainImages = useMemo(() => {
@@ -858,7 +875,7 @@ export default function PortfolioPage() {
           : "bg-[#F6F4EF] text-[#111111] selection:bg-[#111111] selection:text-[#F6F4EF]"
       }`}
     >
-      {/* Lưới studio rõ nét trên cả Light lẫn Dark */}
+      {/* LAYER 0: Lưới studio rõ nét trên cả Light lẫn Dark */}
       <div
         className="pointer-events-none fixed inset-0 z-0 opacity-65"
         style={{
@@ -869,7 +886,58 @@ export default function PortfolioPage() {
         }}
       />
 
-      {/* LỚP CON RẮN NỐI ĐUÔI ĐỦ 7 HÌNH XUYÊN SUỐT TOÀN TRANG */}
+      {/* LAYER 2: Các ảnh Polaroid đung đưa nằm ở đầu trang — PHÍA SAU con rắn (z-[5]) & PHÍA SAU chữ Hero (z-20) */}
+      <div className="pointer-events-none absolute top-0 left-0 right-0 h-screen z-[2] overflow-hidden">
+        {polaroidBackdropItems.map((pol) => (
+          <motion.div
+            key={pol.id}
+            style={{
+              left: `${pol.leftPct}%`,
+              top: `${pol.topPct}%`,
+              width: `${pol.widthPx}px`,
+            }}
+            initial={{ rotate: pol.baseRot, x: 0 }}
+            animate={{
+              rotate: [
+                pol.baseRot - pol.swayRot,
+                pol.baseRot + pol.swayRot,
+                pol.baseRot - pol.swayRot,
+              ],
+              x: [-pol.swayX, pol.swayX, -pol.swayX],
+            }}
+            transition={{
+              repeat: Infinity,
+              duration: pol.duration,
+              delay: pol.delay,
+              ease: "easeInOut",
+            }}
+            className={`absolute p-1.5 sm:p-2 pb-3 sm:pb-5 rounded-sm border shadow-[0_14px_34px_rgba(0,0,0,0.14)] ${
+              isMobile ? "opacity-45" : "opacity-60"
+            } ${
+              isDark
+                ? "bg-[#222228]/95 border-white/15 text-[#F2F1ED]/80"
+                : "bg-white/95 border-[#111111]/12 text-[#111111]/80"
+            }`}
+          >
+            <div
+              className={`aspect-square w-full overflow-hidden ${
+                isDark ? "bg-[#2B2B33]" : "bg-[#EAE5DC]"
+              }`}
+            >
+              <img
+                src={pol.url}
+                alt={pol.caption}
+                className="h-full w-full object-cover"
+              />
+            </div>
+            <p className="mt-1 sm:mt-1.5 text-[7px] sm:text-[9px] font-mono tracking-[0.12em] uppercase truncate text-center opacity-75">
+              {pol.caption}
+            </p>
+          </motion.div>
+        ))}
+      </div>
+
+      {/* LAYER 5: Con rắn nối đuôi đủ 7 hình (nằm TRÊN Polaroid z-[2] và DƯỚI chữ Hero z-20) */}
       <div className="pointer-events-none fixed inset-0 z-[5] overflow-hidden">
         {snakeChainImages.map((img, idx) => (
           <div
@@ -1026,93 +1094,47 @@ export default function PortfolioPage() {
         </div>
       </header>
 
-      {/* 1. HERO SECTION — BỎ AVATAR TRÊN CÙNG, POLAROID LẮC LƯ NẰM LẠI TẠI CHỖ */}
-      <section className="relative z-10 min-h-screen w-full flex flex-col items-center justify-center px-6 text-center overflow-hidden">
-        <div className="pointer-events-none absolute inset-0 z-0 overflow-hidden">
-          {polaroidBackdropItems.map((pol) => (
-            <motion.div
-              key={pol.id}
-              style={{
-                left: `${pol.leftPct}%`,
-                top: `${pol.topPct}%`,
-                width: `${pol.widthPx}px`,
-              }}
-              initial={{ rotate: pol.baseRot, x: 0 }}
-              animate={{
-                rotate: [
-                  pol.baseRot - pol.swayRot,
-                  pol.baseRot + pol.swayRot,
-                  pol.baseRot - pol.swayRot,
-                ],
-                x: [-pol.swayX, pol.swayX, -pol.swayX],
-              }}
-              transition={{
-                repeat: Infinity,
-                duration: pol.duration,
-                delay: pol.delay,
-                ease: "easeInOut",
-              }}
-              className={`absolute p-2 pb-5 rounded-sm border shadow-[0_14px_34px_rgba(0,0,0,0.16)] opacity-60 ${
-                isDark
-                  ? "bg-[#222228]/95 border-white/15 text-[#F2F1ED]/80"
-                  : "bg-white/95 border-[#111111]/12 text-[#111111]/80"
-              }`}
-            >
-              <div
-                className={`aspect-square w-full overflow-hidden ${
-                  isDark ? "bg-[#2B2B33]" : "bg-[#EAE5DC]"
-                }`}
-              >
-                <img
-                  src={pol.url}
-                  alt={pol.caption}
-                  className="h-full w-full object-cover"
-                />
-              </div>
-              <p className="mt-1.5 text-[9px] font-mono tracking-[0.14em] uppercase truncate text-center opacity-75">
-                {pol.caption}
-              </p>
-            </motion.div>
-          ))}
-        </div>
-
-        <div className="relative z-10 max-w-4xl flex flex-col items-center justify-center">
+      {/* LAYER 20: HERO SECTION — NẰM TRÊN CẢ POLAROID & CON RẮN, KHÔNG BỊ ĐÈ CHỮ */}
+      <section className="relative z-20 min-h-screen w-full flex flex-col items-center justify-center px-6 pt-20 pb-24 text-center overflow-hidden">
+        <div className="max-w-4xl flex flex-col items-center justify-center">
           <div
-            className={`gsap-pop-out inline-flex items-center gap-2 rounded-full border backdrop-blur-md px-4 py-1.5 mb-5 text-[11px] font-semibold tracking-[0.26em] uppercase shadow-xs ${
+            className={`gsap-pop-out inline-flex items-center gap-2 rounded-full border backdrop-blur-md px-3.5 sm:px-4 py-1.5 mb-4 sm:mb-5 text-[10px] sm:text-[11px] font-semibold tracking-[0.2em] sm:tracking-[0.26em] uppercase shadow-xs max-w-[90vw] ${
               isDark
-                ? "border-white/15 bg-[#202026]/85 text-[#F2F1ED]"
-                : "border-[#111111]/15 bg-[#F6F4EF]/90 text-[#111111]"
+                ? "border-white/15 bg-[#202026]/90 text-[#F2F1ED]"
+                : "border-[#111111]/15 bg-[#F6F4EF]/95 text-[#111111]"
             }`}
           >
-            <Sparkles className="w-3.5 h-3.5" />
-            <span>{PROFILE_DATA.role}</span>
+            <Sparkles className="w-3.5 h-3.5 shrink-0" />
+            <span className="leading-snug">{PROFILE_DATA.role[lang]}</span>
           </div>
 
           <h1
             className={`gsap-pop-out text-5xl sm:text-7xl md:text-8xl font-semibold tracking-[-0.04em] leading-[0.98] ${
               isDark
-                ? "text-[#F2F1ED] drop-shadow-[0_4px_24px_rgba(22,22,25,0.9)]"
-                : "text-[#111111] drop-shadow-[0_4px_24px_rgba(246,244,239,0.95)]"
+                ? "text-[#F2F1ED] drop-shadow-[0_4px_24px_rgba(22,22,25,0.95)]"
+                : "text-[#111111] drop-shadow-[0_4px_24px_rgba(246,244,239,0.98)]"
             }`}
           >
             {PROFILE_DATA.name}
           </h1>
 
           <p
-            className={`gsap-pop-out mt-5 max-w-xl mx-auto text-sm sm:text-base md:text-lg font-normal leading-relaxed ${
-              isDark ? "text-[#F2F1ED]/85" : "text-[#111111]/85"
+            className={`gsap-pop-out mt-4 sm:mt-5 max-w-xl mx-auto px-2 text-sm sm:text-base md:text-lg font-normal leading-relaxed ${
+              isDark
+                ? "text-[#F2F1ED]/90 drop-shadow-[0_2px_12px_rgba(22,22,25,0.9)]"
+                : "text-[#111111]/90 drop-shadow-[0_2px_12px_rgba(246,244,239,0.95)]"
             }`}
           >
-            {PROFILE_DATA.tagline}
+            {PROFILE_DATA.tagline[lang]}
           </p>
         </div>
 
         <a
           href="#works"
-          className={`gsap-pop-out relative z-10 absolute bottom-10 inline-flex flex-col items-center gap-1.5 text-[11px] font-semibold tracking-[0.28em] uppercase transition-colors ${
+          className={`gsap-pop-out absolute bottom-7 sm:bottom-10 left-1/2 -translate-x-1/2 z-20 inline-flex flex-col items-center gap-1.5 text-[10px] sm:text-[11px] font-semibold tracking-[0.28em] uppercase transition-colors ${
             isDark
-              ? "text-[#F2F1ED]/70 hover:text-white"
-              : "text-[#111111]/70 hover:text-[#111111]"
+              ? "text-[#F2F1ED]/75 hover:text-white"
+              : "text-[#111111]/75 hover:text-[#111111]"
           }`}
         >
           <span>{t.scroll}</span>
@@ -1125,7 +1147,7 @@ export default function PortfolioPage() {
         </a>
       </section>
 
-      {/* 2. 01 / THE PERSPECTIVE — TRẢ LẠI HÌNH CỦA BẠN Ở CHỖ SỐ 1 */}
+      {/* 2. 01 / THE PERSPECTIVE */}
       <section
         ref={aboutSectionRef}
         id="about"
@@ -1167,7 +1189,7 @@ export default function PortfolioPage() {
                 >
                   <span className="flex items-center gap-1.5">
                     <MapPin className="w-3.5 h-3.5" />
-                    {PROFILE_DATA.location}
+                    {PROFILE_DATA.location[lang]}
                   </span>
                   <span className="font-mono">24 FPS</span>
                 </div>
@@ -1191,7 +1213,7 @@ export default function PortfolioPage() {
                 isDark ? "text-[#F2F1ED]/80" : "text-[#111111]/80"
               }`}
             >
-              {PROFILE_DATA.bio || t.perspectiveFallbackBio}
+              {PROFILE_DATA.bio[lang]}
             </p>
 
             <div
@@ -1207,7 +1229,7 @@ export default function PortfolioPage() {
                 {t.workflowLabel}
               </p>
               <div className="flex flex-wrap gap-2">
-                {PROFILE_DATA.gear.map((item) => (
+                {PROFILE_DATA.gear[lang].map((item) => (
                   <span
                     key={item}
                     className={`text-xs font-medium border px-3.5 py-1.5 rounded-full transition-colors ${
@@ -1797,7 +1819,7 @@ export default function PortfolioPage() {
               <div className="p-6 md:p-8 flex flex-col md:flex-row md:items-center justify-between gap-4">
                 <div>
                   <div className="flex items-center gap-3 text-xs font-semibold tracking-[0.18em] uppercase opacity-55 mb-1.5">
-                    <span>{selectedItem.category}</span>
+                    <span>{t.categoryMap[selectedItem.category]}</span>
                     <span>•</span>
                     <span>{selectedItem.location}</span>
                     <span>•</span>
