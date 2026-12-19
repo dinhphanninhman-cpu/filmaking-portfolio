@@ -1,31 +1,30 @@
 import { NextRequest, NextResponse } from "next/server";
-import { supabase } from "@/lib/supabase";
+import { supabase } from "@/lib/supabase"; // giữ nguyên import hiện tại của bạn nếu khác
 
 export async function GET(req: NextRequest) {
   const folder = (req.nextUrl.searchParams.get("folder") || "all").trim();
+  const section = (req.nextUrl.searchParams.get("section") || "").trim();
 
   let query = supabase
     .from("youtube_archive")
-    .select(
-      "id, title, youtube_url, youtube_id, folder, category, location, recorded_at, camera_specs, notes, is_featured, created_at"
-    )
+    .select("*")
     .eq("is_public", true)
-    .order("recorded_at", { ascending: false, nullsFirst: false })
-    .order("created_at", { ascending: false });
+    .order("is_featured", { ascending: false })
+    .order("recorded_at", { ascending: false });
 
   if (folder && folder !== "all") {
     query = query.eq("folder", folder);
   }
 
+  if (section && section !== "all") {
+    query = query.eq("section", section);
+  }
+
   const { data, error } = await query;
 
   if (error) {
-    console.error("Supabase youtube_archive error:", error);
-    return NextResponse.json(
-      { error: "Không thể tải danh sách video từ Supabase" },
-      { status: 500 }
-    );
+    return NextResponse.json({ error: error.message }, { status: 500 });
   }
 
-  return NextResponse.json({ items: data || [] });
+  return NextResponse.json({ items: data ?? [] });
 }
